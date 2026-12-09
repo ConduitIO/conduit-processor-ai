@@ -43,6 +43,13 @@ One input record produces **zero, one, or many** output records:
   [delete-intent](#tombstones--delete-intents): `Key`, `Before`, `ai.chunk.source_key`, no
   `After`). A document edited to empty text has no chunks, so the vector destination removes
   every chunk it derived from that row.
+- **NULL text → the same single delete.** A top-level `inputField` (`.Payload.After.<name>`)
+  that is present with a NULL value (`UPDATE ... SET content = NULL`) is an emptied document too.
+  It is NULL only if the field is in the payload and, when the record carries a payload schema,
+  the schema declares it nullable. These stay a coded `ai.chunk_field_resolution_error`, never a
+  delete: a **missing** field (a misspelt `inputField` or a dropped column would otherwise delete
+  every document's chunks), a nil `After`, a nil nested field, and a nil in a field the schema
+  says is never null (what the Avro decoder produces from a malformed, empty payload).
 - **Non-empty text → one output record per chunk**, in order. Each chunk record carries:
   - The chunk's text under a NAMED `"text"` field of a `StructuredData` payload (`outputField`,
     default `.Payload.After.text`) — never raw bytes. This is the composable RAG record shape: the

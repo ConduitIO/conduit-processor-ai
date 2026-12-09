@@ -17,6 +17,7 @@ package chunk
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"github.com/conduitio/conduit-commons/opencdc"
 	"github.com/conduitio/conduit-processor-ai/internal/version"
 	sdk "github.com/conduitio/conduit-processor-sdk"
+	sdkschema "github.com/conduitio/conduit-processor-sdk/schema"
 )
 
 // Metadata keys attached to every chunk record this processor emits. Field
@@ -74,7 +76,16 @@ type Processor struct {
 	config         Config
 	inputResolver  sdk.ReferenceResolver
 	outputResolver sdk.ReferenceResolver
+	// nullableField is the top-level Payload.After field InputField names
+	// (".Payload.After.<name>"), or "" for any other InputField. Only such a
+	// field can be recognised as NULL; see isNullText.
+	nullableField string
 }
+
+// errNilInput is returned by resolveInputText when InputField resolves to
+// nil: a NULL text column, a missing field, or a nil payload. processOne
+// tells them apart with isNullText.
+var errNilInput = errors.New("inputField resolved to a nil value")
 
 // NewProcessor constructs a chunking Processor ready for Configure.
 func NewProcessor() *Processor {
@@ -118,6 +129,9 @@ func (p *Processor) Open(_ context.Context) error {
 		return fmt.Errorf("failed to create a field resolver for inputField %q: %w", p.config.InputField, err)
 	}
 	p.inputResolver = inputResolver
+	if name, ok := strings.CutPrefix(p.config.InputField, ".Payload.After."); ok && name != "" && !strings.ContainsAny(name, ".[]\"") {
+		p.nullableField = name
+	}
 
 	outputResolver, err := sdk.NewReferenceResolver(p.config.OutputField)
 	if err != nil {
@@ -142,8 +156,8 @@ func isTombstone(rec *opencdc.Record) bool {
 // Process turns each input record into zero, one, or many output records:
 //   - A tombstone (isTombstone) is never chunked — see buildDeleteIntent.
 //   - Otherwise the record's resolved input text is split into chunks
-//     (splitSpans); zero chunks (empty text) becomes one delete for the
-//     document (buildEmptiedDelete), one or more chunks become an
+//     (splitSpans); zero chunks (empty text), or a NULL text field
+//     (isNullText), becomes one delete for the document (buildEmptiedDelete), one or more chunks become an
 //     sdk.MultiRecord with one element per chunk, in order.
 //
 // The returned slice always has the same length as records, one
@@ -151,15 +165,15 @@ func isTombstone(rec *opencdc.Record) bool {
 // contract sdk.Processor.Process documents. Every per-record failure
 // (unresolvable field, missing source key) is isolated to that record's
 // slot and never affects any other record in the same call.
-func (p *Processor) Process(_ context.Context, records []opencdc.Record) []sdk.ProcessedRecord {
+func (p *Processor) Process(ctx context.Context, records []opencdc.Record) []sdk.ProcessedRecord {
 	out := make([]sdk.ProcessedRecord, len(records))
 	for i := range records {
-		out[i] = p.processOne(&records[i])
+		out[i] = p.processOne(ctx, &records[i])
 	}
 	return out
 }
 
-func (p *Processor) processOne(rec *opencdc.Record) sdk.ProcessedRecord {
+func (p *Processor) processOne(ctx context.Context, rec *opencdc.Record) sdk.ProcessedRecord {
 	sourceKey, err := p.resolveSourceKey(rec)
 	if err != nil {
 		return sdk.ErrorRecord{Error: err}
@@ -171,6 +185,18 @@ func (p *Processor) processOne(rec *opencdc.Record) sdk.ProcessedRecord {
 	}
 
 	text, err := p.resolveInputText(rec)
+	if errors.Is(err, errNilInput) {
+		// A NULL text column is an emptied document, like zero-length text:
+		// one delete removes its chunks (conduit-processor-ai#8). A missing
+		// field or nil payload stays an error, see isNullText.
+		isNull, nullErr := p.isNullText(ctx, rec)
+		if nullErr != nil {
+			return sdk.ErrorRecord{Error: newFieldError(p.config.InputField, nullErr)}
+		}
+		if isNull {
+			return sdk.SingleRecord(p.buildEmptiedDelete(rec, sourceKey))
+		}
+	}
 	if err != nil {
 		return sdk.ErrorRecord{Error: newFieldError(p.config.InputField, err)}
 	}
@@ -223,10 +249,95 @@ func (p *Processor) resolveInputText(rec *opencdc.Record) (string, error) {
 	case string:
 		return v, nil
 	case nil:
-		return "", fmt.Errorf("inputField resolved to a nil value")
+		return "", errNilInput
 	default:
 		return "", fmt.Errorf("inputField resolved to unsupported type %T", v)
 	}
+}
+
+// isNullText reports whether rec's input text is a NULL value, which
+// processOne treats as an emptied document. It is true only when all of these
+// hold:
+//   - InputField is a top-level field of Payload.After (nullableField);
+//   - Payload.After is structured and has that field, set to nil. A missing
+//     field is not NULL: it is what a misspelt inputField or a dropped column
+//     looks like, and turning it into a delete would remove every document's
+//     chunks, so it stays an error;
+//   - if the record carries a payload schema, the schema declares the field
+//     nullable. A nil in a non-nullable field is not a NULL the source wrote:
+//     the Avro decoder produces one from a truncated or empty payload (see the
+//     chunk/malformed_empty_payload compat fixture), and deleting on it would
+//     lose data on malformed input. A schema that cannot be fetched or read
+//     is an error, never a delete.
+func (p *Processor) isNullText(ctx context.Context, rec *opencdc.Record) (bool, error) {
+	if p.nullableField == "" {
+		return false, nil
+	}
+	after, ok := rec.Payload.After.(opencdc.StructuredData)
+	if !ok {
+		return false, nil
+	}
+	v, present := after[p.nullableField]
+	// Invariant 3: a missing field is never read as NULL, or a misspelt
+	// inputField would delete every document's chunks.
+	// guard: chunk-null-requires-present-field tests=^TestProcessor_MissingTextField_StaysAnError$
+	if !present || v != nil {
+		return false, nil
+	}
+	subject, subjErr := rec.Metadata.GetPayloadSchemaSubject()
+	version, verErr := rec.Metadata.GetPayloadSchemaVersion()
+	if errors.Is(subjErr, opencdc.ErrMetadataFieldNotFound) && errors.Is(verErr, opencdc.ErrMetadataFieldNotFound) {
+		return true, nil // no schema: the source sent the field as nil
+	}
+	if subjErr != nil || verErr != nil {
+		return false, fmt.Errorf("read payload schema metadata: %w", errors.Join(subjErr, verErr))
+	}
+	sch, err := sdkschema.Get(ctx, subject, version)
+	if err != nil {
+		return false, fmt.Errorf("get payload schema %s:%d: %w", subject, version, err)
+	}
+	// Invariant 6: a nil the schema forbids came from a malformed payload,
+	// not from the source; it is an error, never a delete.
+	// guard: chunk-null-requires-nullable-schema tests=^TestProcessor_NilText_NonNullableSchema_StaysAnError$
+	nullable, err := avroFieldNullable(sch.Bytes, p.nullableField)
+	if err != nil {
+		return false, fmt.Errorf("payload schema %s:%d: %w", subject, version, err)
+	}
+	return nullable, nil
+}
+
+// avroFieldNullable reports whether the top-level field name of the Avro
+// record schema in schemaText accepts null (its type is "null" or a union
+// with "null").
+func avroFieldNullable(schemaText []byte, name string) (bool, error) {
+	var rec struct {
+		Fields []struct {
+			Name string          `json:"name"`
+			Type json.RawMessage `json:"type"`
+		} `json:"fields"`
+	}
+	if err := json.Unmarshal(schemaText, &rec); err != nil {
+		return false, fmt.Errorf("parse Avro schema: %w", err)
+	}
+	for _, f := range rec.Fields {
+		if f.Name != name {
+			continue
+		}
+		var single string
+		if json.Unmarshal(f.Type, &single) == nil {
+			return single == "null", nil
+		}
+		var union []json.RawMessage
+		if json.Unmarshal(f.Type, &union) == nil {
+			for _, branch := range union {
+				if json.Unmarshal(branch, &single) == nil && single == "null" {
+					return true, nil
+				}
+			}
+		}
+		return false, nil
+	}
+	return false, fmt.Errorf("field %q is not in the schema", name)
 }
 
 // resolveSourceKey stringifies rec.Key into the source_key this package's
