@@ -51,6 +51,11 @@ One input record produces **zero, one, or many** output records:
     default (see `ai.embed`'s config reference and the example pipeline below).
   - `Key` set to the chunk's `chunk_id` (see below) — gives a destination connector's default
     upsert-by-`Key` behavior the right identity for free.
+  - No `Payload.Before`, and no key schema (`opencdc.key.schema.*` metadata). A chunk record
+    describes one chunk of the row's new value; the old row in `Before` lacks the `text` field,
+    so no single payload schema fits both parts, and the raw `chunk_id` key is not described by
+    the source row's key schema. Keeping either stopped every update of a source row
+    (ConduitIO/conduit#3758). `Position` and `Operation` are carried over unchanged.
   - Metadata (**exact keys — this is the cross-component contract the pgvector destination
     consumes**):
 

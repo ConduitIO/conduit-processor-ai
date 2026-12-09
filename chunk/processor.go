@@ -274,6 +274,15 @@ func (p *Processor) resolveSourceKey(rec *opencdc.Record) (string, error) {
 func (p *Processor) buildChunkRecord(rec *opencdc.Record, sourceKey string, idx, count int, sp span, runes []rune) (opencdc.Record, error) {
 	out := rec.Clone()
 
+	// A chunk record carries one chunk of the source row's new value, not the
+	// row's old value: drop Before. Kept, it breaks every update (#3758): the
+	// chunk text adds a field to After that the old row in Before does not
+	// have, so no single payload schema fits both parts and the SDK's schema
+	// encode middleware turns every chunk of an edited row into an error
+	// record ("avro: missing required field text"). No consumer of chunk
+	// records reads Before; tombstones keep it (buildDeleteIntent).
+	out.Payload.Before = nil
+
 	// If outputField writes into a structured subfield of Payload.After
 	// (the default, ".Payload.After.text"), the field resolver's walk only
 	// descends into Payload.After when it is already nil or
@@ -311,6 +320,11 @@ func (p *Processor) buildChunkRecord(rec *opencdc.Record, sourceKey string, idx,
 	if out.Metadata == nil {
 		out.Metadata = opencdc.Metadata{}
 	}
+	// The key is now the raw chunk id, which no schema describes. A key
+	// schema left over from the source row makes the destination decode the
+	// chunk id with it (#3758): an error, or a silently wrong key.
+	delete(out.Metadata, opencdc.MetadataKeySchemaSubject)
+	delete(out.Metadata, opencdc.MetadataKeySchemaVersion)
 	out.Metadata[MetadataChunkID] = chunkID
 	out.Metadata[MetadataSourceKey] = sourceKey
 	out.Metadata[MetadataChunkIndex] = strconv.Itoa(idx)
