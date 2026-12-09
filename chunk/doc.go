@@ -89,6 +89,16 @@
 // (errors.go) so a misconfigured upstream is visible, not silently
 // corrupting downstream idempotency.
 //
+// # Chunk count and stale chunks
+//
+// Every chunk carries ai.chunk.count, the number of chunks its source
+// record produced in this run, beside ai.chunk.index and
+// ai.chunk.source_key. A destination that upserts by chunk_id cannot know
+// that an edit shrank the document (10 chunks to 7) unless it is told the
+// new count; with it, it deletes the source key's chunks whose index is
+// greater than or equal to the count. Without the count the old chunks
+// stay in the index, retrievable and wrong (ConduitIO/conduit-processor-ai#8).
+//
 // # Tombstones are never chunked
 //
 // A delete of the source record ([opencdc.OperationDelete]) is recognized

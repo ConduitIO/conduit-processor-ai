@@ -189,6 +189,7 @@ func TestProcessor_MetadataContract(t *testing.T) {
 		is.Equal(chunkRec.Metadata[MetadataChunkID], "doc-1:"+strconv.Itoa(i))
 		is.Equal(chunkRec.Metadata[MetadataSourceKey], "doc-1")
 		is.Equal(chunkRec.Metadata[MetadataChunkIndex], strconv.Itoa(i))
+		is.Equal(chunkRec.Metadata[MetadataChunkCount], "3")
 
 		offset, err := strconv.Atoi(chunkRec.Metadata[MetadataChunkOffset])
 		is.NoErr(err)
@@ -503,4 +504,44 @@ func TestProcessor_ChunkRecordsDoNotShareMetadataMap(t *testing.T) {
 
 	mr[0].Metadata["custom"] = "mutated"
 	is.Equal(mr[1].Metadata["custom"], "value") // sibling unaffected - Clone() gave each its own map
+}
+
+// TestProcessor_ChunkCount_ShrinkingDocument is the regression test for
+// ConduitIO/conduit-processor-ai#8: re-chunking a shorter version of a
+// document must tell the destination the new count, so chunks with a higher
+// index can be removed.
+func TestProcessor_ChunkCount_ShrinkingDocument(t *testing.T) {
+	is := is.New(t)
+	p := newTestProcessor(t, map[string]string{
+		"strategy": "fixed_size", "chunkSize": "10", "overlap": "0",
+	})
+
+	for _, tc := range []struct {
+		runes, want int
+	}{{50, 5}, {20, 2}, {1, 1}} {
+		out := p.Process(context.Background(), []opencdc.Record{
+			recordWithKeyAndText("doc-1", strings.Repeat("a", tc.runes)),
+		})
+		mr := out[0].(sdk.MultiRecord)
+		is.Equal(len(mr), tc.want)
+		for _, c := range mr {
+			is.Equal(c.Metadata[MetadataChunkCount], strconv.Itoa(tc.want))
+			is.Equal(c.Metadata[MetadataSourceKey], "doc-1")
+		}
+	}
+}
+
+// TestProcessor_ChunkCount_DifferentPerRecord checks that the count is per
+// source record, not per call.
+func TestProcessor_ChunkCount_DifferentPerRecord(t *testing.T) {
+	is := is.New(t)
+	p := newTestProcessor(t, map[string]string{
+		"strategy": "fixed_size", "chunkSize": "10", "overlap": "0",
+	})
+	out := p.Process(context.Background(), []opencdc.Record{
+		recordWithKeyAndText("a", strings.Repeat("a", 30)),
+		recordWithKeyAndText("b", strings.Repeat("b", 10)),
+	})
+	is.Equal(out[0].(sdk.MultiRecord)[0].Metadata[MetadataChunkCount], "3")
+	is.Equal(out[1].(sdk.MultiRecord)[0].Metadata[MetadataChunkCount], "1")
 }
