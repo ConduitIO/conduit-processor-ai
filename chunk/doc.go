@@ -76,8 +76,10 @@
 // # Fan-out and chunk_id determinism (design doc §6)
 //
 // [Processor.Process] returns an [sdk.MultiRecord] for each input record:
-// zero elements for empty input text (equivalent to a filter — nothing to
-// embed), or N elements, one per chunk. Every chunk's chunk_id is
+// N elements, one per chunk. Empty input text produces no chunks; the
+// record becomes a single delete for the document instead (see
+// buildEmptiedDelete), so a document edited to empty text loses all of its
+// chunks downstream. Every chunk's chunk_id is
 // `{source_record_key}:{chunk_index}` (0-based) — deterministic from the
 // source record's Key and the chunk's position, never random or
 // time-based. Two runs over an identical source record produce identical

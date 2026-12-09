@@ -142,9 +142,8 @@ func isTombstone(rec *opencdc.Record) bool {
 // Process turns each input record into zero, one, or many output records:
 //   - A tombstone (isTombstone) is never chunked — see buildDeleteIntent.
 //   - Otherwise the record's resolved input text is split into chunks
-//     (splitSpans); zero chunks (empty text) is reported as an
-//     sdk.MultiRecord with no elements (equivalent to a filter — nothing
-//     to embed downstream, see doc.go), one or more chunks become an
+//     (splitSpans); zero chunks (empty text) becomes one delete for the
+//     document (buildEmptiedDelete), one or more chunks become an
 //     sdk.MultiRecord with one element per chunk, in order.
 //
 // The returned slice always has the same length as records, one
@@ -184,10 +183,12 @@ func (p *Processor) processOne(rec *opencdc.Record) sdk.ProcessedRecord {
 		return sdk.ErrorRecord{Error: newConfigError(err)}
 	}
 	if len(spans) == 0 {
-		// Empty input text: nothing to embed downstream. Equivalent to
-		// FilterRecord per sdk.MultiRecord's documented zero-element
-		// behavior — see doc.go.
-		return sdk.MultiRecord{}
+		// Empty input text: the document has no chunks now. Dropping the
+		// record would leave every chunk an earlier version of the document
+		// produced in the vector store, with no record left to sweep them
+		// (conduit-processor-ai#8). Emit one delete for the document
+		// instead, so the destination removes all of its chunks.
+		return sdk.SingleRecord(p.buildEmptiedDelete(rec, sourceKey))
 	}
 
 	chunks := make([]opencdc.Record, len(spans))
@@ -335,6 +336,19 @@ func (p *Processor) buildChunkRecord(rec *opencdc.Record, sourceKey string, idx,
 	out.Metadata[MetadataChunkLength] = strconv.Itoa(sp.len())
 
 	return out, nil
+}
+
+// buildEmptiedDelete turns a non-delete record whose input text is empty
+// into a delete for the document: the same shape as buildDeleteIntent's
+// output (Key, Before, ai.chunk.source_key), with Operation set to delete
+// and no After. A vector destination handles it like a source-row delete
+// and removes every chunk derived from sourceKey. Position is carried
+// over, so the record is acked like any other.
+func (p *Processor) buildEmptiedDelete(rec *opencdc.Record, sourceKey string) opencdc.Record {
+	out := p.buildDeleteIntent(rec, sourceKey)
+	out.Operation = opencdc.OperationDelete
+	out.Payload.After = nil
+	return out
 }
 
 // buildDeleteIntent re-emits rec unchanged (same Operation, Key, Payload —

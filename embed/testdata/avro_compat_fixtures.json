@@ -830,7 +830,7 @@
       "key=structured:map[string]any{\"id\":string(\"doc-1\"),\"shard\":int64(7)} before=nil after=structured:map[string]any{\"text\":string(\"\")}"
     ],
     "outputs": [
-      "0 multi len=0"
+      "0 single op=delete pos=pos-1 key=raw:0a646f632d310e before=nil after=nil md[ai.chunk.source_key]=\"{\\\"id\\\":\\\"doc-1\\\",\\\"shard\\\":7}\" md[compat.case]=\"chunk/empty_text\" md[opencdc.key.schema.subject]=\"compat.chunk.empty_text.key\" md[opencdc.key.schema.version]=\"1\" md[opencdc.payload.schema.subject]=\"compat.chunk.empty_text.payload\" md[opencdc.payload.schema.version]=\"1\" keySchema=avro:{\"type\":\"record\",\"name\":\"Key\",\"fields\":[{\"name\":\"id\",\"type\":\"string\"},{\"name\":\"shard\",\"type\":\"long\"}]} payloadSchema=avro:{\"type\":\"record\",\"name\":\"Doc\",\"namespace\":\"compat\",\"fields\":[{\"name\":\"text\",\"type\":\"string\"}]}"
     ]
   },
   {
@@ -2761,7 +2761,7 @@
       "key=structured:map[string]any{\"id\":string(\"doc-1\"),\"shard\":int64(7)} before=nil after=structured:map[string]any{\"text\":string(\"\")}"
     ],
     "outputs": [
-      "0 multi len=0"
+      "0 single op=delete pos=pos-1 key=raw:0a646f632d310e before=nil after=nil md[ai.chunk.source_key]=\"{\\\"id\\\":\\\"doc-1\\\",\\\"shard\\\":7}\" md[compat.case]=\"chunk/empty_text@UTC-7\" md[opencdc.key.schema.subject]=\"compat.chunk.empty_text@UTC-7.key\" md[opencdc.key.schema.version]=\"1\" md[opencdc.payload.schema.subject]=\"compat.chunk.empty_text@UTC-7.payload\" md[opencdc.payload.schema.version]=\"1\" keySchema=avro:{\"type\":\"record\",\"name\":\"Key\",\"fields\":[{\"name\":\"id\",\"type\":\"string\"},{\"name\":\"shard\",\"type\":\"long\"}]} payloadSchema=avro:{\"type\":\"record\",\"name\":\"Doc\",\"namespace\":\"compat\",\"fields\":[{\"name\":\"text\",\"type\":\"string\"}]}"
     ]
   },
   {

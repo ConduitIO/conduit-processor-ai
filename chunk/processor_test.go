@@ -102,17 +102,28 @@ func TestProcessor_FanOutCountVariesPerRecordInSameCall(t *testing.T) {
 	is.Equal(len(out[2].(sdk.MultiRecord)), 2)
 }
 
-func TestProcessor_EmptyText_ZeroChunksNotAnError(t *testing.T) {
+func TestProcessor_EmptyText_EmitsOneDeleteForTheDocument(t *testing.T) {
 	is := is.New(t)
 	p := newTestProcessor(t, nil)
-	rec := recordWithKeyAndText("doc-1", "")
+	for _, op := range []opencdc.Operation{opencdc.OperationCreate, opencdc.OperationUpdate, opencdc.OperationSnapshot} {
+		rec := recordWithKeyAndText("doc-1", "")
+		rec.Operation = op
+		rec.Position = opencdc.Position("pos-1")
 
-	out := p.Process(context.Background(), []opencdc.Record{rec})
+		out := p.Process(context.Background(), []opencdc.Record{rec})
 
-	is.Equal(len(out), 1)
-	mr, ok := out[0].(sdk.MultiRecord)
-	is.True(ok)
-	is.Equal(len(mr), 0) // filtered, not an error - see doc.go
+		is.Equal(len(out), 1)
+		sr, ok := out[0].(sdk.SingleRecord)
+		is.True(ok) // one record, not a filter (conduit-processor-ai#8)
+		del := opencdc.Record(sr)
+		is.Equal(del.Operation, opencdc.OperationDelete)
+		is.Equal(del.Key, opencdc.RawData("doc-1"))
+		is.Equal(del.Position, rec.Position)
+		is.Equal(del.Payload.After, nil)
+		is.Equal(del.Metadata[MetadataSourceKey], "doc-1")
+		_, hasChunkID := del.Metadata[MetadataChunkID]
+		is.True(!hasChunkID) // a document delete, not a chunk
+	}
 }
 
 // --- chunk_id determinism (design doc §6 - the idempotency property) ---
