@@ -63,6 +63,11 @@ One input record produces **zero, one, or many** output records:
     | `ai.chunk.length` | The chunk's length, in runes. |
     | `ai.chunk.count` | The number of chunks the source record produced in this run (same on every chunk). A vector destination deletes the source key's chunks with index `>= count` so a shrinking edit leaves no stale chunks. |
 
+**Known gap: a document edited to empty text.** Empty input text produces zero chunk records (the
+filter behaviour below), so no record carries a count and a destination cannot sweep that
+document's old chunks. This is an open decision (emit a delete-intent for an emptied document),
+not a resolved one.
+
 **`chunk_id` is deterministic, never random or time-based** — derived solely from the source
 record's `Key` and the chunk's 0-based index. Two independent runs over an identical source
 record produce byte-for-byte identical `chunk_id`s; this is what makes the downstream pgvector
