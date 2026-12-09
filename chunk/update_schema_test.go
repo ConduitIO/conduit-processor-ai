@@ -96,3 +96,45 @@ func TestProcessor_UpdateWithSchema_ThroughMiddleware(t *testing.T) {
 		is.True(errors.Is(err, opencdc.ErrMetadataFieldNotFound))
 	}
 }
+
+// TestProcessor_UpdateToEmptyText_ThroughMiddleware: a CDC update that empties
+// the document comes out of the SDK's middleware as one delete carrying the
+// source key, which the vector destination turns into "delete every chunk of
+// this row" (conduit-processor-ai#8). Before this, the record was filtered and
+// the document's old chunks stayed in the vector store.
+func TestProcessor_UpdateToEmptyText_ThroughMiddleware(t *testing.T) {
+	ctx := context.Background()
+	is := is.New(t)
+
+	p := sdk.ProcessorWithMiddleware(NewProcessor(), sdk.DefaultProcessorMiddleware()...)
+	is.NoErr(p.Configure(ctx, config.Config{"inputField": ".Payload.After.content"}))
+	is.NoErr(p.Open(ctx))
+
+	src, err := sdkschema.Create(ctx, schema.TypeAvro, "emptied_payload", []byte(
+		`{"type":"record","name":"emptied","fields":[{"name":"id","type":"int"},{"name":"content","type":"string"}]}`))
+	is.NoErr(err)
+	before, err := src.Marshal(opencdc.StructuredData{"id": int32(1), "content": "some text"})
+	is.NoErr(err)
+	after, err := src.Marshal(opencdc.StructuredData{"id": int32(1), "content": ""})
+	is.NoErr(err)
+
+	rec := opencdc.Record{
+		Position:  opencdc.Position("pos-1"),
+		Operation: opencdc.OperationUpdate,
+		Key:       opencdc.StructuredData{"id": int32(1)},
+		Metadata:  opencdc.Metadata{},
+		Payload:   opencdc.Change{Before: opencdc.RawData(before), After: opencdc.RawData(after)},
+	}
+	schema.AttachPayloadSchemaToRecord(rec, src)
+
+	out := p.Process(ctx, []opencdc.Record{rec})
+	is.Equal(len(out), 1)
+	if e, ok := out[0].(sdk.ErrorRecord); ok {
+		t.Fatalf("emptied update failed: %v", e.Error)
+	}
+	sr, ok := out[0].(sdk.SingleRecord)
+	is.True(ok)
+	is.Equal(sr.Operation, opencdc.OperationDelete)
+	is.Equal(sr.Payload.After, nil)
+	is.Equal(sr.Metadata[MetadataSourceKey], `{"id":1}`)
+}

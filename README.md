@@ -39,8 +39,10 @@ never land inside a multi-byte character — see `chunk/span_test.go`'s unicode 
 
 One input record produces **zero, one, or many** output records:
 
-- **Empty input text → zero chunks** (`sdk.MultiRecord{}`, equivalent to a filter — nothing to
-  embed downstream).
+- **Empty input text → one delete for the document** (`op=delete`, the same shape as a
+  [delete-intent](#tombstones--delete-intents): `Key`, `Before`, `ai.chunk.source_key`, no
+  `After`). A document edited to empty text has no chunks, so the vector destination removes
+  every chunk it derived from that row.
 - **Non-empty text → one output record per chunk**, in order. Each chunk record carries:
   - The chunk's text under a NAMED `"text"` field of a `StructuredData` payload (`outputField`,
     default `.Payload.After.text`) — never raw bytes. This is the composable RAG record shape: the
@@ -67,11 +69,6 @@ One input record produces **zero, one, or many** output records:
     | `ai.chunk.offset` | The chunk's start offset in the source document, in runes. |
     | `ai.chunk.length` | The chunk's length, in runes. |
     | `ai.chunk.count` | The number of chunks the source record produced in this run (same on every chunk). A vector destination deletes the source key's chunks with index `>= count` so a shrinking edit leaves no stale chunks. |
-
-**Known gap: a document edited to empty text.** Empty input text produces zero chunk records (the
-filter behaviour below), so no record carries a count and a destination cannot sweep that
-document's old chunks. This is an open decision (emit a delete-intent for an emptied document),
-not a resolved one.
 
 **`chunk_id` is deterministic, never random or time-based** — derived solely from the source
 record's `Key` and the chunk's 0-based index. Two independent runs over an identical source

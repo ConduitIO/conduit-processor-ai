@@ -61,6 +61,10 @@ package embed
 // md[opencdc.key.schema.*] entries and the keySchema= text from every chunk
 // record line, and turns before= into nil on the two update_before_after
 // lines; delete intents and every embed output are unchanged.
+//
+// And once more for conduit-processor-ai#8: chunk/empty_text (both copies)
+// now freezes the one delete an emptied document produces instead of
+// "multi len=0". No other output changed.
 
 import (
 	"context"
