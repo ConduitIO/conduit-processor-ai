@@ -52,6 +52,14 @@ const (
 	// MetadataChunkLength is the chunk's length in runes (not bytes —
 	// doc.go), as a base-10 string.
 	MetadataChunkLength = "ai.chunk.length"
+	// MetadataChunkCount is the number of chunks this source record
+	// produced in this run (the same value on every chunk of the record),
+	// as a base-10 string. A vector destination uses it to delete the
+	// document's chunks with index >= count when an update shrinks the
+	// document; without it a shrinking edit leaves stale chunks in the
+	// index (ConduitIO/conduit-processor-ai#8). The name matches the
+	// vector destination family design (ai.chunk.count).
+	MetadataChunkCount = "ai.chunk.count"
 )
 
 // Processor is the standalone (WebAssembly) chunking processor. It
@@ -184,7 +192,7 @@ func (p *Processor) processOne(rec *opencdc.Record) sdk.ProcessedRecord {
 
 	chunks := make([]opencdc.Record, len(spans))
 	for i, sp := range spans {
-		chunkRec, err := p.buildChunkRecord(rec, sourceKey, i, sp, runes)
+		chunkRec, err := p.buildChunkRecord(rec, sourceKey, i, len(spans), sp, runes)
 		if err != nil {
 			// A field-resolution failure while writing the chunk text is a
 			// processor-shape bug (the same outputField resolved fine for
@@ -263,7 +271,7 @@ func (p *Processor) resolveSourceKey(rec *opencdc.Record) (string, error) {
 // being available explicitly as ai.chunk.id metadata for consumers that
 // prefer not to depend on Key's reuse. Position and Operation are carried
 // over unchanged from the source record (see the package README for why).
-func (p *Processor) buildChunkRecord(rec *opencdc.Record, sourceKey string, idx int, sp span, runes []rune) (opencdc.Record, error) {
+func (p *Processor) buildChunkRecord(rec *opencdc.Record, sourceKey string, idx, count int, sp span, runes []rune) (opencdc.Record, error) {
 	out := rec.Clone()
 
 	// If outputField writes into a structured subfield of Payload.After
@@ -306,6 +314,9 @@ func (p *Processor) buildChunkRecord(rec *opencdc.Record, sourceKey string, idx 
 	out.Metadata[MetadataChunkID] = chunkID
 	out.Metadata[MetadataSourceKey] = sourceKey
 	out.Metadata[MetadataChunkIndex] = strconv.Itoa(idx)
+	// Invariant 6: the count lets the destination remove the chunks an
+	// edit made obsolete; every chunk of one record carries the same value.
+	out.Metadata[MetadataChunkCount] = strconv.Itoa(count)
 	out.Metadata[MetadataChunkOffset] = strconv.Itoa(sp.start)
 	out.Metadata[MetadataChunkLength] = strconv.Itoa(sp.len())
 

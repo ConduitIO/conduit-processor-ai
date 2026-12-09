@@ -61,6 +61,7 @@ One input record produces **zero, one, or many** output records:
     | `ai.chunk.index` | The chunk's 0-based index among its source record's chunks. |
     | `ai.chunk.offset` | The chunk's start offset in the source document, in runes. |
     | `ai.chunk.length` | The chunk's length, in runes. |
+    | `ai.chunk.count` | The number of chunks the source record produced in this run (same on every chunk). A vector destination deletes the source key's chunks with index `>= count` so a shrinking edit leaves no stale chunks. |
 
 **`chunk_id` is deterministic, never random or time-based** — derived solely from the source
 record's `Key` and the chunk's 0-based index. Two independent runs over an identical source
