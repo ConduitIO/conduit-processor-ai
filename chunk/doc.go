@@ -76,10 +76,13 @@
 // # Fan-out and chunk_id determinism (design doc §6)
 //
 // [Processor.Process] returns an [sdk.MultiRecord] for each input record:
-// N elements, one per chunk. Empty input text produces no chunks; the
-// record becomes a single delete for the document instead (see
-// buildEmptiedDelete), so a document edited to empty text loses all of its
-// chunks downstream. Every chunk's chunk_id is
+// N elements, one per chunk. Empty input text, or a NULL text field (a
+// top-level Payload.After field present with a nil value that its schema, if
+// any, declares nullable), produces no chunks; the record becomes a single
+// delete for the document instead (see buildEmptiedDelete and isNullText), so
+// a document edited to empty or NULL text loses all of its chunks
+// downstream. A missing field, a nil payload, a nested inputField that is nil
+// and a nil the schema forbids stay field-resolution errors. Every chunk's chunk_id is
 // `{source_record_key}:{chunk_index}` (0-based) — deterministic from the
 // source record's Key and the chunk's position, never random or
 // time-based. Two runs over an identical source record produce identical
